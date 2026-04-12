@@ -57,7 +57,7 @@ class PipelineService:
         if not self.quiet:
             meta = AudioIO.inspect(input_path)
             duration_min = meta["duration_s"] / 60
-            estimated_min = meta["duration_s"] * 0.75  # rough: 0.75x real-time
+            estimated_min = meta["duration_s"] / 60 * 0.75  # rough: 0.75x real-time on CPU
             console.print(f"\n  [bold]File:[/bold]     {input_path.name}")
             console.print(f"  [bold]Duration:[/bold] {meta['duration_s']:.0f}s ({duration_min:.1f} min)")
             console.print(f"  [bold]Mode:[/bold]     Enhance primary speaker (+{config.speaker_boost_db:.0f} dB)")
@@ -169,9 +169,10 @@ class PipelineService:
             mixed = remix(stems, config.speaker_boost_db, config.background_reduction_db)
             AudioIO.save(mixed, preview_out, sr, config.output_bitrate)
 
+            preview_ts = f"{int(preview_start_s) // 60}:{int(preview_start_s) % 60:02d}"
             console.print(f"\n  [green]✓[/green] Preview ready: [bold]{preview_out.name}[/bold]")
             console.print("\n  Listen and compare:")
-            console.print(f"    Original (30s):  start at {preview_start_s:.0f}s in [dim]{input_path.name}[/dim]")
+            console.print(f"    Original (30s):  seek to {preview_ts} in [dim]{input_path.name}[/dim]")
             console.print(f"    Enhanced (30s):  [dim]{preview_out}[/dim]\n")
 
         except Exception as e:
