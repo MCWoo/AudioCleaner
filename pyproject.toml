@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "audiocleaner"
+version = "0.1.0"
+description = "CLI tool to enhance speaker audio in recordings using AI source separation"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.0",
+    "torchaudio>=2.0",
+    "demucs>=4.0",
+    "onnxruntime>=1.16",
+    "typer>=0.9",
+    "rich>=13.0",
+    "soundfile>=0.12",
+    "numpy>=1.24",
+    "pydantic>=2.0",
+    "imageio-ffmpeg>=0.4",
+]
+
+[project.optional-dependencies]
+diarize = [
+    "pyannote.audio>=3.1",
+]
+dev = [
+    "pytest>=7.0",
+    "ruff>=0.1",
+]
+
+[project.scripts]
+audiocleaner = "audiocleaner.cli.main:app"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

@@ -1,0 +1,101 @@
+# AudioCleaner — Learning Notes
+
+Concepts and technologies explored while building this project.
+
+---
+
+## Demucs — AI Source Separation
+
+**What it is:** Meta's open-source neural network for splitting audio into stems (vocals, drums, bass, other). The `htdemucs` model is a hybrid transformer/convolutional architecture trained on music.
+
+**How it works:** Processes audio in the frequency domain using a U-Net style encoder-decoder. For a recording of a Bible study, it learns to pull apart the "vocals" (speech) from any background noise, music, or room ambience based on spectral patterns it learned during training.
+
+**Key constraint:** The htdemucs model has a hard maximum input length of ~7.8 seconds (`valid_length = 343,980 samples @ 44100 Hz`). You cannot call it directly on longer audio. The `apply_model(split=True)` function from `demucs.apply` handles this internally by segmenting and overlap-adding.
+
+**How we call it:**
+```python
+from demucs.apply import apply_model
+stems = apply_model(model, tensor, shifts=1, split=True, overlap=0.25, progress=False)
+# tensor: (batch=1, channels=2, samples)
+# stems:  (batch=1, num_sources=4, channels=2, samples)
+```
+
+**Why not call the model directly?** `model(tensor)` raises `NotImplementedError("Call apply_model on this.")` — the model wrapper is designed to be used through the `apply_model` function only.
+
+**Enhancement vs isolation:** Rather than extracting vocals and discarding the rest, we use a *rebalancing* approach: boost the vocals stem +6 dB, attenuate background stems -6 dB, then mix all stems back together. This preserves room ambiance (sounds natural) while making the speaker more prominent.
+
+---
+
+## Source Separation — Key Terms
+
+- **Stems:** The separated audio tracks output by Demucs. htdemucs produces 4: vocals, drums, bass, other.
+- **Overlap-add:** A technique for processing long audio in chunks. Each chunk is processed independently, then the results are faded in/out at the boundaries and summed together. Prevents hard cuts between chunks.
+- **Spectral separation:** Demucs operates on the frequency spectrum of the audio. It doesn't assume speech and noise are in separate time segments — it separates them based on their frequency signatures simultaneously. This is why it works even when a speaker and background music overlap in time.
+
+---
+
+## ffmpeg — Audio Decoding
+
+Python's `soundfile` library reads WAV, FLAC, and OGG natively but cannot decode MP3. We use `ffmpeg` as a subprocess for MP3 (and M4A/AAC) decoding:
+
+```bash
+ffmpeg -i input.mp3 -f f32le -acodec pcm_f32le - > raw_pcm_bytes
+```
+
+This outputs raw 32-bit float interleaved PCM which we reshape into a numpy array.
+
+**Bundled ffmpeg:** Rather than requiring a system-wide ffmpeg install, we use `imageio-ffmpeg` which ships a pre-built ffmpeg binary as a Python package. This makes setup simpler for end users.
+
+**WAV subtype matters:** `soundfile` defaults to writing PCM_16 (16-bit integer) WAV files. For our processing pipeline (float32 throughout), we write `subtype="FLOAT"` to preserve precision during intermediate processing steps.
+
+---
+
+## SQLite — Job Persistence
+
+We use SQLite with WAL (Write-Ahead Logging) mode for job state persistence:
+
+```python
+conn.execute("PRAGMA journal_mode=WAL")
+```
+
+**WAL mode benefits:** Readers don't block writers and vice versa. Better for our use case where the processing pipeline writes progress updates frequently while the CLI might be reading job status.
+
+**Why SQLite for this:** No server to run, no dependencies, the database is a single file at `~/.audiocleaner/jobs.db`. Perfect for a single-user CLI tool.
+
+---
+
+## Rich — Terminal UI
+
+`rich` is a Python library for beautiful terminal output. We use:
+- `Progress` with `SpinnerColumn`, `BarColumn`, `TimeElapsedColumn`, `TimeRemainingColumn` for the processing progress display
+- `Table` for the `audiocleaner status` job list
+- `Console` for colored output (`[green]`, `[red]`, `[bold]`, etc.)
+
+---
+
+## Typer — CLI Framework
+
+`typer` builds CLI applications from Python type annotations. Key patterns:
+
+```python
+@app.command("process")
+def process(
+    file: Path = typer.Argument(...),          # required positional
+    output: Optional[Path] = typer.Option(None, "--output", "-o"),  # optional flag
+    quiet: bool = typer.Option(False, "--quiet", "-q"),  # boolean flag
+) -> None: ...
+```
+
+Typer integrates with `rich` automatically for error display. Arguments vs Options: `Argument` = positional, `Option` = `--flag`.
+
+---
+
+## Audio Processing — Practical Notes
+
+**Clipping:** When audio amplitude exceeds ±1.0 (the digital maximum), samples are "clipped" — the waveform is cut flat at the ceiling. This creates harsh distortion. In our Phase 0 test, the `ReelAudio-35353.mp3` file had a max amplitude of 0.97 — no hard clipping, just a loud recording.
+
+**Sample rate:** Demucs natively operates at 44100 Hz. Audio recorded at other rates (e.g., 48000 Hz from some cameras) gets resampled automatically via `torchaudio.functional.resample`.
+
+**Memory:** At 44100 Hz stereo float32, 1 hour of audio = ~1.2 GB RAM. Processing in 2-minute outer chunks caps peak usage at ~210 MB per chunk regardless of file length.
+
+**Processing speed (CPU, PyTorch):** Roughly 1-3x real-time. A 2-hour recording takes 2-6 hours to process on CPU. ONNX Runtime INT8 quantization (v2 roadmap) can bring this to 1-1.5x real-time.
