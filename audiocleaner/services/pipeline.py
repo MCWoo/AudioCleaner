@@ -29,8 +29,9 @@ from audiocleaner.db.sqlite import JobDB
 from audiocleaner.models.config import ProcessingConfig
 from audiocleaner.models.job import Job, JobStatus
 from audiocleaner.processing.audio_io import AudioIO, _ffmpeg_exe
-from audiocleaner.processing.remix import remix
 from audiocleaner.processing.denoise import Denoiser
+from audiocleaner.processing.remix import remix, remix_diarized
+from audiocleaner.processing.speaker_diarize import SpeakerDiarizer, SpeakerTimeline
 from audiocleaner.processing.voice_isolate import VoiceIsolator
 
 console = Console()
@@ -59,6 +60,9 @@ class PipelineService:
         preview: bool = True,
         save_stems: bool = False,
         denoise: bool = False,
+        diarize: bool = False,
+        hf_token: str | None = None,
+        speaker_id: str | None = None,
     ) -> None:
         """Run the full enhancement pipeline with optional A/B preview."""
         input_path = Path(input_path)
@@ -77,7 +81,10 @@ class PipelineService:
             if save_stems:
                 console.print(f"  [bold]Stems:[/bold]    {output_path.parent / input_path.stem}/<stem>.wav")
             if denoise:
-                console.print(f"  [bold]Denoise:[/bold]  vocals stem (DeepFilterNet)")
+                console.print(f"  [bold]Denoise:[/bold]  vocals stem (noisereduce)")
+            if diarize:
+                sel = speaker_id or "auto-detect"
+                console.print(f"  [bold]Diarize:[/bold]  speaker boost = {sel}")
             console.print(f"  [bold]Est. time:[/bold] ~{estimated_min:.0f} minutes on CPU\n")
             if meta["clipping_pct"] > 5:
                 console.print(
@@ -108,7 +115,11 @@ class PipelineService:
         signal.signal(signal.SIGINT, _cancel)
 
         try:
-            self._process(job, input_path, output_path, config, save_stems=save_stems, denoise=denoise)
+            self._process(
+                job, input_path, output_path, config,
+                save_stems=save_stems, denoise=denoise,
+                diarize=diarize, hf_token=hf_token, speaker_id=speaker_id,
+            )
         finally:
             signal.signal(signal.SIGINT, original_handler)
 
@@ -208,6 +219,9 @@ class PipelineService:
         config: ProcessingConfig,
         save_stems: bool = False,
         denoise: bool = False,
+        diarize: bool = False,
+        hf_token: str | None = None,
+        speaker_id: str | None = None,
     ) -> None:
         """Stream-process the file one chunk at a time, then concatenate."""
         job.status = JobStatus.processing
@@ -239,9 +253,52 @@ class PipelineService:
             denoiser: Denoiser | None = None
             if denoise:
                 if not self.quiet:
-                    console.print("  Loading DeepFilterNet...")
+                    console.print("  Loading noisereduce...")
                 denoiser = Denoiser()
                 denoiser.preload()
+
+            # Run full-file diarization before the chunk loop so speaker IDs
+            # are consistent across all chunks.
+            timeline: SpeakerTimeline | None = None
+            if diarize:
+                if not self.quiet:
+                    console.print("  Running speaker diarization (this may take a few minutes)...")
+                diarizer = SpeakerDiarizer(hf_token=hf_token)
+                diarizer.preload()
+                timeline = diarizer.diarize(input_path)
+
+                if not self.quiet:
+                    n_speakers = len(timeline.speaker_durations)
+                    if n_speakers <= 1:
+                        console.print(
+                            "  [yellow]Only one speaker detected — diarization has no effect, "
+                            "boosting all vocals.[/yellow]"
+                        )
+                        timeline = None  # fall back to standard remix
+                    else:
+                        console.print(f"\n  [bold]Speaker diarization — {n_speakers} speakers:[/bold]")
+                        # Override primary if caller specified a speaker
+                        if speaker_id:
+                            if speaker_id in timeline.speaker_durations:
+                                timeline = SpeakerTimeline(
+                                    segments=timeline.segments,
+                                    primary_speaker=speaker_id,
+                                    speaker_durations=timeline.speaker_durations,
+                                )
+                                console.print(f"  [dim](manual override: {speaker_id})[/dim]")
+                            else:
+                                console.print(
+                                    f"  [yellow]Speaker '{speaker_id}' not found. "
+                                    f"Using auto-detected primary.[/yellow]"
+                                )
+                        for spk, dur in sorted(
+                            timeline.speaker_durations.items(),
+                            key=lambda x: x[1], reverse=True
+                        ):
+                            marker = " [green]<< boosting[/green]" if spk == timeline.primary_speaker else ""
+                            m, s = divmod(int(dur), 60)
+                            console.print(f"    {spk}: {m}:{s:02d}{marker}")
+                        console.print()
 
             chunk_paths: list[Path] = []
             stem_names: list[str] = []
@@ -324,7 +381,18 @@ class PipelineService:
                             )
 
                     # Remix and save mixed chunk
-                    mixed = remix(stems_core, config.speaker_boost_db, config.background_reduction_db)
+                    if timeline is not None:
+                        speaker_mask = timeline.get_speaker_mask(
+                            core_start_s,
+                            (core_end_s - core_start_s),
+                            output_sr,
+                        )
+                        mixed = remix_diarized(
+                            stems_core, speaker_mask,
+                            config.speaker_boost_db, config.background_reduction_db,
+                        )
+                    else:
+                        mixed = remix(stems_core, config.speaker_boost_db, config.background_reduction_db)
                     # Sanitize before saving — NaN/inf in a WAV chunk causes ffmpeg/LAME
                     # to fail at the concat step with a cryptic assertion error
                     mixed = np.nan_to_num(mixed, nan=0.0, posinf=0.0, neginf=0.0)
