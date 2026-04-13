@@ -61,6 +61,8 @@ def process(
 
     if output is None:
         output = Path("output") / (file.stem + "_enhanced" + file.suffix)
+    elif not output.suffix:
+        output = output.with_suffix(".mp3")
 
     config = ProcessingConfig(
         mode=ProcessingMode.enhance_speaker,
