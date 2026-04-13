@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import shutil
 import signal
@@ -323,6 +324,10 @@ class PipelineService:
                     # Remix and save mixed chunk
                     mixed = remix(stems_core, config.speaker_boost_db, config.background_reduction_db)
                     AudioIO.save(mixed, chunk_path, output_sr)
+
+                    # Explicitly free large arrays so RAM doesn't accumulate across chunks
+                    del audio, stems, stems_core, mixed
+                    gc.collect()
 
                     progress.update(chunk_task, completed=1)
                     progress.advance(overall)

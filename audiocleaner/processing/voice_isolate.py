@@ -75,7 +75,9 @@ class VoiceIsolator:
                 self._model, tensor,
                 shifts=1, split=True, overlap=0.25, progress=False,
             )  # (1, S, 2, samples)
-            stems_np = stems.squeeze(0).cpu().numpy()  # (S, 2, samples)
+            # .copy() detaches from the torch buffer so the tensors can be freed
+            stems_np = stems.squeeze(0).cpu().numpy().copy()  # (S, 2, samples)
+            del tensor, stems
 
         if progress_callback:
             progress_callback(1.0)
