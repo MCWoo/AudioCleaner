@@ -10,6 +10,7 @@ app = typer.Typer(
     name="audiocleaner",
     help="Enhance speaker audio in recordings using AI source separation.",
     add_completion=False,
+    context_settings={"help_option_names": ["-h", "--help"]},
 )
 console = Console()
 
