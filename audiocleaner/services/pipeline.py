@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import gc
 import json
+
+import numpy as np
 import shutil
 import signal
 import subprocess
@@ -323,6 +325,9 @@ class PipelineService:
 
                     # Remix and save mixed chunk
                     mixed = remix(stems_core, config.speaker_boost_db, config.background_reduction_db)
+                    # Sanitize before saving — NaN/inf in a WAV chunk causes ffmpeg/LAME
+                    # to fail at the concat step with a cryptic assertion error
+                    mixed = np.nan_to_num(mixed, nan=0.0, posinf=0.0, neginf=0.0)
                     AudioIO.save(mixed, chunk_path, output_sr)
 
                     # Explicitly free large arrays so RAM doesn't accumulate across chunks
