@@ -66,11 +66,11 @@ Export each stem (vocals, drums, bass, other) as a separate WAV file for manual 
 
 ```bash
 audiocleaner process recording.mp3 --enhance-speaker --stems
-# output/recording_enhanced.mp3   ← full mix as normal
-# output/recording_vocals.wav
-# output/recording_drums.wav
-# output/recording_bass.wav
-# output/recording_other.wav
+# output/recording_enhanced.mp3   ← full mix
+# output/recording/vocals.wav
+# output/recording/drums.wav
+# output/recording/bass.wav
+# output/recording/other.wav
 ```
 
 ### Reduce reverb and background noise
