@@ -79,7 +79,7 @@ class PipelineService:
             console.print(f"  [bold]Mode:[/bold]     Enhance primary speaker (+{config.speaker_boost_db:.0f} dB)")
             console.print(f"  [bold]Output:[/bold]   {output_path.name}")
             if save_stems:
-                console.print(f"  [bold]Stems:[/bold]    {output_path.parent / input_path.stem}/<stem>.wav")
+                console.print(f"  [bold]Stems:[/bold]    output/{input_path.stem}/<stem>.wav")
             if denoise:
                 console.print("  [bold]Denoise:[/bold]  vocals stem (noisereduce)")
             if diarize:
@@ -164,7 +164,7 @@ class PipelineService:
         duration = meta["duration_s"]
         preview_start_s = max(0.0, duration * 0.3)
         preview_duration_s = min(30.0, duration - preview_start_s)
-        preview_out = output_path.parent / input_path.stem / f"preview{output_path.suffix}"
+        preview_out = Path("output") / input_path.stem / f"preview{output_path.suffix}"
 
         try:
             # Load only the preview slice — no need to read the full file
@@ -424,7 +424,7 @@ class PipelineService:
                             work_dir / f"chunk_{i:04d}_{stem_name}.wav"
                             for i in range(n_chunks)
                         ]
-                        stem_out = output_path.parent / input_path.stem / f"{stem_name}.wav"
+                        stem_out = Path("output") / input_path.stem / f"{stem_name}.wav"
                         self._concat_chunks(stem_chunk_paths, stem_out, config.output_bitrate)
                         progress.advance(stems_task)
 
@@ -443,7 +443,7 @@ class PipelineService:
                 console.print(f"  Output: [bold]{output_path}[/bold]")
                 if save_stems and stem_names:
                     for stem_name in stem_names:
-                        stem_out = output_path.parent / input_path.stem / f"{stem_name}.wav"
+                        stem_out = Path("output") / input_path.stem / f"{stem_name}.wav"
                         console.print(f"  Stem:   [bold]{stem_out}[/bold]")
                 console.print(f"  Job ID: [dim]{job.id}[/dim]\n")
 
