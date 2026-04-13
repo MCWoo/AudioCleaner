@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from audiocleaner.processing.remix import remix, db_to_linear
+from audiocleaner.processing.remix import remix, remix_diarized, db_to_linear
 
 
 def make_stems(samples: int = 44100) -> dict[str, np.ndarray]:
@@ -53,3 +53,35 @@ def test_db_to_linear():
 def test_remix_empty_raises():
     with pytest.raises(ValueError):
         remix({})
+
+
+def test_remix_diarized_primary_louder_than_other():
+    """Primary speaker segments should be louder than non-primary segments."""
+    samples = 44100
+    vocals = np.ones((2, samples), dtype=np.float32) * 0.3
+    stems = {"vocals": vocals}
+
+    # Mask: first half is primary speaker (1.0), second half is not (0.0)
+    mask = np.zeros(samples, dtype=np.float32)
+    mask[: samples // 2] = 1.0
+
+    out = remix_diarized(stems, mask, speaker_boost_db=6.0, background_reduction_db=6.0)
+
+    first_half_rms = np.sqrt(np.mean(out[:, : samples // 2] ** 2))
+    second_half_rms = np.sqrt(np.mean(out[:, samples // 2 :] ** 2))
+    assert first_half_rms > second_half_rms, (
+        f"Primary speaker ({first_half_rms:.4f}) should be louder than "
+        f"non-primary ({second_half_rms:.4f})"
+    )
+
+
+def test_remix_diarized_no_clipping():
+    stems = make_stems()
+    mask = np.ones(44100, dtype=np.float32)
+    out = remix_diarized(stems, mask, speaker_boost_db=12.0, background_reduction_db=6.0)
+    assert np.max(np.abs(out)) <= 1.0
+
+
+def test_remix_diarized_empty_raises():
+    with pytest.raises(ValueError):
+        remix_diarized({}, np.ones(100, dtype=np.float32))
