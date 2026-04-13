@@ -21,6 +21,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+denoise = [
+    "deepfilternet>=0.5",
+]
 diarize = [
     "pyannote.audio>=3.1",
 ]

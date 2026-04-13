@@ -27,6 +27,7 @@ from audiocleaner.models.config import ProcessingConfig
 from audiocleaner.models.job import Job, JobStatus
 from audiocleaner.processing.audio_io import AudioIO, _ffmpeg_exe
 from audiocleaner.processing.remix import remix
+from audiocleaner.processing.denoise import Denoiser
 from audiocleaner.processing.voice_isolate import VoiceIsolator
 
 console = Console()
@@ -54,6 +55,7 @@ class PipelineService:
         config: ProcessingConfig,
         preview: bool = True,
         save_stems: bool = False,
+        denoise: bool = False,
     ) -> None:
         """Run the full enhancement pipeline with optional A/B preview."""
         input_path = Path(input_path)
@@ -71,6 +73,8 @@ class PipelineService:
             console.print(f"  [bold]Output:[/bold]   {output_path.name}")
             if save_stems:
                 console.print(f"  [bold]Stems:[/bold]    {output_path.parent / (input_path.stem + '_<stem>.wav')}")
+            if denoise:
+                console.print(f"  [bold]Denoise:[/bold]  vocals stem (DeepFilterNet)")
             console.print(f"  [bold]Est. time:[/bold] ~{estimated_min:.0f} minutes on CPU\n")
             if meta["clipping_pct"] > 5:
                 console.print(
@@ -101,7 +105,7 @@ class PipelineService:
         signal.signal(signal.SIGINT, _cancel)
 
         try:
-            self._process(job, input_path, output_path, config, save_stems=save_stems)
+            self._process(job, input_path, output_path, config, save_stems=save_stems, denoise=denoise)
         finally:
             signal.signal(signal.SIGINT, original_handler)
 
@@ -200,6 +204,7 @@ class PipelineService:
         output_path: Path,
         config: ProcessingConfig,
         save_stems: bool = False,
+        denoise: bool = False,
     ) -> None:
         """Stream-process the file one chunk at a time, then concatenate."""
         job.status = JobStatus.processing
@@ -221,12 +226,19 @@ class PipelineService:
                 t += STREAM_CHUNK_S
             n_chunks = len(chunk_starts)
 
-            # Pre-load model once before the progress bar starts
+            # Pre-load models once before the progress bar starts
             if not self.quiet:
                 console.print("  Loading AI model...")
             isolator = VoiceIsolator()
             isolator.preload()
             output_sr = isolator.samplerate  # always 44100 for htdemucs
+
+            denoiser: Denoiser | None = None
+            if denoise:
+                if not self.quiet:
+                    console.print("  Loading DeepFilterNet...")
+                denoiser = Denoiser()
+                denoiser.preload()
 
             chunk_paths: list[Path] = []
             stem_names: list[str] = []
@@ -294,6 +306,10 @@ class PipelineService:
                     # Capture stem names from the first chunk
                     if not stem_names:
                         stem_names = list(stems_core.keys())
+
+                    # Denoise the vocals stem if requested
+                    if denoiser is not None and "vocals" in stems_core:
+                        stems_core["vocals"] = denoiser.enhance(stems_core["vocals"], output_sr)
 
                     # Save individual stem chunks if requested
                     if save_stems:

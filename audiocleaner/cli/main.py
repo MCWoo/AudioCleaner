@@ -32,6 +32,9 @@ def process(
     save_stems: bool = typer.Option(
         False, "--stems", help="Save each stem (vocals/drums/bass/other) as separate WAV files"
     ),
+    denoise: bool = typer.Option(
+        False, "--denoise", help="Reduce noise and reverb on vocals stem via DeepFilterNet (pip install deepfilternet)"
+    ),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Suppress progress output"),
     json_output: bool = typer.Option(False, "--json", help="Output result as JSON"),
 ) -> None:
@@ -68,6 +71,7 @@ def process(
         config=config,
         preview=not no_preview,
         save_stems=save_stems,
+        denoise=denoise,
     )
 
 
