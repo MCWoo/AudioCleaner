@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 import signal
+import subprocess
 import time
 import uuid
 from datetime import datetime, timezone
@@ -22,14 +25,19 @@ from rich.progress import (
 from audiocleaner.db.sqlite import JobDB
 from audiocleaner.models.config import ProcessingConfig
 from audiocleaner.models.job import Job, JobStatus
-from audiocleaner.processing.audio_io import AudioIO
+from audiocleaner.processing.audio_io import AudioIO, _ffmpeg_exe
 from audiocleaner.processing.remix import remix
 from audiocleaner.processing.voice_isolate import VoiceIsolator
 
 console = Console()
 
-# Work directory for intermediate artifacts
 WORK_DIR = Path.home() / ".audiocleaner" / "work"
+
+# Outer chunk size for streaming processing.
+# Each chunk is loaded from disk, separated, and saved to a temp WAV.
+# Peak RAM per chunk: ~42 MB input + ~168 MB stems = ~210 MB regardless of file length.
+STREAM_CHUNK_S = 60.0    # seconds of output per chunk
+STREAM_OVERLAP_S = 5.0   # extra context loaded on each side for clean boundaries
 
 
 class PipelineService:
@@ -50,29 +58,27 @@ class PipelineService:
         input_path = Path(input_path)
         output_path = Path(output_path)
 
-        # Validate input
         self._validate_input(input_path)
 
-        # Show file info
         if not self.quiet:
             meta = AudioIO.inspect(input_path)
             duration_min = meta["duration_s"] / 60
-            estimated_min = meta["duration_s"] / 60 * 0.75  # rough: 0.75x real-time on CPU
+            estimated_min = meta["duration_s"] / 60 * 0.75
             console.print(f"\n  [bold]File:[/bold]     {input_path.name}")
             console.print(f"  [bold]Duration:[/bold] {meta['duration_s']:.0f}s ({duration_min:.1f} min)")
             console.print(f"  [bold]Mode:[/bold]     Enhance primary speaker (+{config.speaker_boost_db:.0f} dB)")
             console.print(f"  [bold]Output:[/bold]   {output_path.name}")
             console.print(f"  [bold]Est. time:[/bold] ~{estimated_min:.0f} minutes on CPU\n")
             if meta["clipping_pct"] > 5:
-                console.print(f"  [yellow]⚠ Clipping detected ({meta['clipping_pct']:.1f}% of samples)[/yellow]\n")
+                console.print(
+                    f"  [yellow]⚠ Clipping detected ({meta['clipping_pct']:.1f}% of samples)[/yellow]\n"
+                )
 
-        # A/B preview
         if preview and not self.quiet:
             approved = self._run_preview(input_path, output_path, config)
             if not approved:
                 return
 
-        # Create job
         job_id = str(uuid.uuid4())
         job = Job(
             id=job_id,
@@ -83,11 +89,12 @@ class PipelineService:
         )
         self.db.create(job)
 
-        # Set up Ctrl+C handler
         original_handler = signal.getsignal(signal.SIGINT)
+
         def _cancel(sig, frame):
             self._cancelled = True
             console.print("\n[yellow]Cancelling... saving progress.[/yellow]")
+
         signal.signal(signal.SIGINT, _cancel)
 
         try:
@@ -96,7 +103,7 @@ class PipelineService:
             signal.signal(signal.SIGINT, original_handler)
 
     def resume(self, job_id: str) -> None:
-        """Resume an interrupted job."""
+        """Resume an interrupted job. Already-completed chunks are skipped."""
         job = self.db.get(job_id)
         if job is None:
             console.print(f"[red]Job not found:[/red] {job_id}")
@@ -112,16 +119,15 @@ class PipelineService:
         if not path.exists():
             raise FileNotFoundError(f"File not found: {path}")
         if path.suffix.lower() not in AudioIO.SUPPORTED_FORMATS:
-            raise ValueError(f"Unsupported format: {path.suffix}. Use: {AudioIO.SUPPORTED_FORMATS}")
-
-        # Check disk space (rough: need ~3x input size for temp files)
-        import shutil
+            raise ValueError(
+                f"Unsupported format: {path.suffix}. Use: {AudioIO.SUPPORTED_FORMATS}"
+            )
         free = shutil.disk_usage(path.parent).free
         needed = path.stat().st_size * 3
         if free < needed:
             raise RuntimeError(
-                f"Low disk space. Need ~{needed//1_000_000} MB free, "
-                f"have {free//1_000_000} MB."
+                f"Low disk space. Need ~{needed // 1_000_000} MB free, "
+                f"have {free // 1_000_000} MB."
             )
 
     def _run_preview(
@@ -131,23 +137,17 @@ class PipelineService:
         config: ProcessingConfig,
     ) -> bool:
         """Process a 30-second preview segment. Returns True to proceed."""
-        console.print("[bold]Generating 30-second preview...[/bold]")
-        console.print("(Press Enter to skip preview, or wait for it to complete)\n")
+        console.print("[bold]Generating 30-second preview...[/bold]\n")
 
         meta = AudioIO.inspect(input_path)
         duration = meta["duration_s"]
-
-        # Pick a representative segment from 30% into the file
-        preview_start_s = max(0, duration * 0.3)
+        preview_start_s = max(0.0, duration * 0.3)
         preview_duration_s = min(30.0, duration - preview_start_s)
-
         preview_out = output_path.with_stem(output_path.stem + "_preview")
 
         try:
-            audio, sr = AudioIO.load(input_path)
-            start_sample = int(preview_start_s * sr)
-            end_sample = int((preview_start_s + preview_duration_s) * sr)
-            preview_audio = audio[:, start_sample:end_sample]
+            # Load only the preview slice — no need to read the full file
+            preview_audio, sr = AudioIO.load_chunk(input_path, preview_start_s, preview_duration_s)
 
             with Progress(
                 SpinnerColumn(),
@@ -167,7 +167,8 @@ class PipelineService:
                 stems = isolator.separate(preview_audio, sr, progress_callback=update)
 
             mixed = remix(stems, config.speaker_boost_db, config.background_reduction_db)
-            AudioIO.save(mixed, preview_out, sr, config.output_bitrate)
+            output_sr = isolator.samplerate
+            AudioIO.save(mixed, preview_out, output_sr, config.output_bitrate)
 
             preview_ts = f"{int(preview_start_s) // 60}:{int(preview_start_s) % 60:02d}"
             console.print(f"\n  [green]✓[/green] Preview ready: [bold]{preview_out.name}[/bold]")
@@ -196,17 +197,35 @@ class PipelineService:
         output_path: Path,
         config: ProcessingConfig,
     ) -> None:
-        """Execute the processing pipeline, updating job state throughout."""
+        """Stream-process the file one chunk at a time, then concatenate."""
         job.status = JobStatus.processing
         self.db.update(job)
-
         start_time = time.time()
+
         work_dir = WORK_DIR / job.id
         work_dir.mkdir(parents=True, exist_ok=True)
 
-        stages = ["Loading audio", "Separating stems", "Rebalancing", "Saving output"]
-
         try:
+            meta = AudioIO.inspect(input_path)
+            duration_s = meta["duration_s"]
+
+            # Compute chunk positions
+            chunk_starts: list[float] = []
+            t = 0.0
+            while t < duration_s:
+                chunk_starts.append(t)
+                t += STREAM_CHUNK_S
+            n_chunks = len(chunk_starts)
+
+            # Pre-load model once before the progress bar starts
+            if not self.quiet:
+                console.print("  Loading AI model...")
+            isolator = VoiceIsolator()
+            isolator.preload()
+            output_sr = isolator.samplerate  # always 44100 for htdemucs
+
+            chunk_paths: list[Path] = []
+
             with Progress(
                 SpinnerColumn(),
                 TextColumn("[progress.description]{task.description}"),
@@ -217,64 +236,76 @@ class PipelineService:
                 console=console,
                 disable=self.quiet,
             ) as progress:
-
-                overall = progress.add_task("[bold]Enhancing audio...", total=len(stages))
-
-                # Stage 1: Load
-                job.current_stage = "loading"
-                self.db.update(job)
-                stage_task = progress.add_task(f"[Stage 1/{len(stages)}] Loading audio...", total=1)
-                audio, sr = AudioIO.load(input_path)
-                progress.update(stage_task, completed=1)
-                progress.advance(overall)
-
-                if self._cancelled:
-                    self._mark_cancelled(job)
-                    return
-
-                # Stage 2: Separate
-                job.current_stage = "separating"
-                job.progress = 25
-                self.db.update(job)
-                stage_task2 = progress.add_task(
-                    f"[Stage 2/{len(stages)}] Separating stems...", total=100
+                overall = progress.add_task(
+                    f"[bold]Enhancing audio ({n_chunks} chunk{'s' if n_chunks > 1 else ''})...",
+                    total=n_chunks + 1,  # +1 for final concat
                 )
 
-                def separation_progress(pct: float) -> None:
+                for i, core_start_s in enumerate(chunk_starts):
                     if self._cancelled:
+                        self._mark_cancelled(job)
                         return
-                    progress.update(stage_task2, completed=int(pct * 100))
-                    job.progress = 25 + int(pct * 50)
+
+                    core_end_s = min(core_start_s + STREAM_CHUNK_S, duration_s)
+                    load_start_s = max(0.0, core_start_s - STREAM_OVERLAP_S)
+                    load_end_s = min(duration_s, core_end_s + STREAM_OVERLAP_S)
+
+                    chunk_path = work_dir / f"chunk_{i:04d}.wav"
+                    chunk_paths.append(chunk_path)
+
+                    # Resume: skip chunks already processed in a previous run
+                    if chunk_path.exists():
+                        progress.advance(overall)
+                        continue
+
+                    job.current_stage = f"separating_chunk_{i + 1}_of_{n_chunks}"
+                    job.progress = int((i / n_chunks) * 90)
                     self.db.update(job)
 
-                isolator = VoiceIsolator()
-                stems = isolator.separate(audio, sr, progress_callback=separation_progress)
+                    chunk_task = progress.add_task(
+                        f"  Chunk {i + 1}/{n_chunks} "
+                        f"({core_start_s / 60:.1f}–{core_end_s / 60:.1f} min)...",
+                        total=1,
+                    )
 
-                progress.advance(overall)
+                    # Load only this slice from disk
+                    audio, orig_sr = AudioIO.load_chunk(
+                        input_path, load_start_s, load_end_s - load_start_s
+                    )
 
-                if self._cancelled:
-                    self._mark_cancelled(job)
-                    return
+                    # Separate stems (resamples to 44100 internally if needed)
+                    stems = isolator.separate(audio, orig_sr)
 
-                # Stage 3: Rebalance and remix
-                job.current_stage = "remixing"
-                job.progress = 80
+                    # Trim overlap to keep only the core output section
+                    trim_start = int((core_start_s - load_start_s) * output_sr)
+                    n_core = min(
+                        int((core_end_s - core_start_s) * output_sr),
+                        next(iter(stems.values())).shape[1] - trim_start,
+                    )
+                    stems_core = {
+                        k: v[:, trim_start: trim_start + n_core] for k, v in stems.items()
+                    }
+
+                    # Remix and save chunk
+                    mixed = remix(stems_core, config.speaker_boost_db, config.background_reduction_db)
+                    AudioIO.save(mixed, chunk_path, output_sr)
+
+                    progress.update(chunk_task, completed=1)
+                    progress.advance(overall)
+
+                # Concatenate all chunks into final output
+                job.current_stage = "concatenating"
+                job.progress = 95
                 self.db.update(job)
-                stage_task3 = progress.add_task(f"[Stage 3/{len(stages)}] Rebalancing...", total=1)
-                mixed = remix(stems, config.speaker_boost_db, config.background_reduction_db)
-                progress.update(stage_task3, completed=1)
+
+                concat_task = progress.add_task("  Assembling final output...", total=1)
+                self._concat_chunks(chunk_paths, output_path, config.output_bitrate)
+                progress.update(concat_task, completed=1)
                 progress.advance(overall)
 
-                # Stage 4: Save
-                job.current_stage = "saving"
-                job.progress = 90
-                self.db.update(job)
-                stage_task4 = progress.add_task(f"[Stage 4/{len(stages)}] Saving output...", total=1)
-                AudioIO.save(mixed, output_path, sr, config.output_bitrate)
-                progress.update(stage_task4, completed=1)
-                progress.advance(overall)
+            # Clean up chunk files on success
+            shutil.rmtree(work_dir, ignore_errors=True)
 
-            # Done
             elapsed = time.time() - start_time
             job.status = JobStatus.completed
             job.progress = 100
@@ -283,12 +314,11 @@ class PipelineService:
             self.db.update(job)
 
             if not self.quiet:
-                console.print(f"\n  [green]✓ Done![/green] Processed in {elapsed/60:.1f} minutes.\n")
+                console.print(f"\n  [green]✓ Done![/green] Processed in {elapsed / 60:.1f} minutes.\n")
                 console.print(f"  Output: [bold]{output_path}[/bold]")
                 console.print(f"  Job ID: [dim]{job.id}[/dim]\n")
 
             if self.json_output:
-                import json
                 print(json.dumps({
                     "status": "completed",
                     "job_id": job.id,
@@ -301,8 +331,41 @@ class PipelineService:
             job.error_message = str(e)
             self.db.update(job)
             console.print(f"\n[red]Processing failed:[/red] {e}")
-            console.print(f"Job ID [dim]{job.id}[/dim] saved — run [bold]audiocleaner resume {job.id}[/bold] to retry.")
+            console.print(
+                f"Job ID [dim]{job.id}[/dim] saved — "
+                f"run [bold]audiocleaner resume {job.id}[/bold] to retry."
+            )
             raise
+
+    def _concat_chunks(
+        self, chunk_paths: list[Path], output_path: Path, bitrate: int
+    ) -> None:
+        """Concatenate temp WAV chunks into the final output via ffmpeg concat."""
+        ffmpeg = _ffmpeg_exe()
+        concat_txt = chunk_paths[0].parent / "concat.txt"
+
+        with open(concat_txt, "w", encoding="utf-8") as f:
+            for p in chunk_paths:
+                # Forward slashes work on all platforms for ffmpeg
+                safe = str(p.resolve()).replace("\\", "/")
+                f.write(f"file '{safe}'\n")
+
+        suffix = output_path.suffix.lower()
+        if suffix == ".wav":
+            codec_args = ["-c:a", "pcm_f32le"]
+        elif suffix == ".flac":
+            codec_args = ["-c:a", "flac"]
+        else:
+            codec_args = ["-c:a", "libmp3lame", "-b:a", f"{bitrate}k"]
+
+        proc = subprocess.run(
+            [ffmpeg, "-y", "-v", "error",
+             "-f", "concat", "-safe", "0", "-i", str(concat_txt)]
+            + codec_args + [str(output_path)],
+            capture_output=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"ffmpeg concat failed: {proc.stderr.decode()}")
 
     def _mark_cancelled(self, job: Job) -> None:
         job.status = JobStatus.cancelled
