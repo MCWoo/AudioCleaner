@@ -53,6 +53,7 @@ class PipelineService:
         output_path: Path,
         config: ProcessingConfig,
         preview: bool = True,
+        save_stems: bool = False,
     ) -> None:
         """Run the full enhancement pipeline with optional A/B preview."""
         input_path = Path(input_path)
@@ -68,6 +69,8 @@ class PipelineService:
             console.print(f"  [bold]Duration:[/bold] {meta['duration_s']:.0f}s ({duration_min:.1f} min)")
             console.print(f"  [bold]Mode:[/bold]     Enhance primary speaker (+{config.speaker_boost_db:.0f} dB)")
             console.print(f"  [bold]Output:[/bold]   {output_path.name}")
+            if save_stems:
+                console.print(f"  [bold]Stems:[/bold]    {output_path.parent / (input_path.stem + '_<stem>.wav')}")
             console.print(f"  [bold]Est. time:[/bold] ~{estimated_min:.0f} minutes on CPU\n")
             if meta["clipping_pct"] > 5:
                 console.print(
@@ -98,7 +101,7 @@ class PipelineService:
         signal.signal(signal.SIGINT, _cancel)
 
         try:
-            self._process(job, input_path, output_path, config)
+            self._process(job, input_path, output_path, config, save_stems=save_stems)
         finally:
             signal.signal(signal.SIGINT, original_handler)
 
@@ -196,6 +199,7 @@ class PipelineService:
         input_path: Path,
         output_path: Path,
         config: ProcessingConfig,
+        save_stems: bool = False,
     ) -> None:
         """Stream-process the file one chunk at a time, then concatenate."""
         job.status = JobStatus.processing
@@ -225,6 +229,7 @@ class PipelineService:
             output_sr = isolator.samplerate  # always 44100 for htdemucs
 
             chunk_paths: list[Path] = []
+            stem_names: list[str] = []
 
             with Progress(
                 SpinnerColumn(),
@@ -286,7 +291,20 @@ class PipelineService:
                         k: v[:, trim_start: trim_start + n_core] for k, v in stems.items()
                     }
 
-                    # Remix and save chunk
+                    # Capture stem names from the first chunk
+                    if not stem_names:
+                        stem_names = list(stems_core.keys())
+
+                    # Save individual stem chunks if requested
+                    if save_stems:
+                        for stem_name, stem_audio in stems_core.items():
+                            AudioIO.save(
+                                stem_audio,
+                                work_dir / f"chunk_{i:04d}_{stem_name}.wav",
+                                output_sr,
+                            )
+
+                    # Remix and save mixed chunk
                     mixed = remix(stems_core, config.speaker_boost_db, config.background_reduction_db)
                     AudioIO.save(mixed, chunk_path, output_sr)
 
@@ -303,6 +321,19 @@ class PipelineService:
                 progress.update(concat_task, completed=1)
                 progress.advance(overall)
 
+                if save_stems and stem_names:
+                    stems_task = progress.add_task(
+                        f"  Saving {len(stem_names)} stems...", total=len(stem_names)
+                    )
+                    for stem_name in stem_names:
+                        stem_chunk_paths = [
+                            work_dir / f"chunk_{i:04d}_{stem_name}.wav"
+                            for i in range(n_chunks)
+                        ]
+                        stem_out = output_path.parent / (input_path.stem + f"_{stem_name}.wav")
+                        self._concat_chunks(stem_chunk_paths, stem_out, config.output_bitrate)
+                        progress.advance(stems_task)
+
             # Clean up chunk files on success
             shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -316,6 +347,10 @@ class PipelineService:
             if not self.quiet:
                 console.print(f"\n  [green]✓ Done![/green] Processed in {elapsed / 60:.1f} minutes.\n")
                 console.print(f"  Output: [bold]{output_path}[/bold]")
+                if save_stems and stem_names:
+                    for stem_name in stem_names:
+                        stem_out = output_path.parent / (input_path.stem + f"_{stem_name}.wav")
+                        console.print(f"  Stem:   [bold]{stem_out}[/bold]")
                 console.print(f"  Job ID: [dim]{job.id}[/dim]\n")
 
             if self.json_output:

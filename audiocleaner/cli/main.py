@@ -29,6 +29,9 @@ def process(
     no_preview: bool = typer.Option(
         False, "--no-preview", help="Skip A/B preview and process full file immediately"
     ),
+    save_stems: bool = typer.Option(
+        False, "--stems", help="Save each stem (vocals/drums/bass/other) as separate WAV files"
+    ),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Suppress progress output"),
     json_output: bool = typer.Option(False, "--json", help="Output result as JSON"),
 ) -> None:
@@ -64,6 +67,7 @@ def process(
         output_path=output,
         config=config,
         preview=not no_preview,
+        save_stems=save_stems,
     )
 
 
