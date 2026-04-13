@@ -60,6 +60,36 @@ audiocleaner process recording.mp3 --enhance-speaker --no-preview
 audiocleaner process recording.mp3 --enhance-speaker --output output/sunday_service_clean.mp3
 ```
 
+### Save individual stems for manual mixing
+
+Export each stem (vocals, drums, bass, other) as a separate WAV file for manual remixing in Audacity or any DAW:
+
+```bash
+audiocleaner process recording.mp3 --enhance-speaker --stems
+# output/recording_enhanced.mp3   ← full mix as normal
+# output/recording_vocals.wav
+# output/recording_drums.wav
+# output/recording_bass.wav
+# output/recording_other.wav
+```
+
+### Reduce reverb and background noise
+
+Apply DeepFilterNet to the vocals stem for additional noise and reverb reduction:
+
+```bash
+# Install the extra dependency first (one time)
+pip install deepfilternet
+
+audiocleaner process recording.mp3 --enhance-speaker --denoise
+```
+
+Can be combined with `--stems` to get the denoised vocals as a separate file:
+
+```bash
+audiocleaner process recording.mp3 --enhance-speaker --denoise --stems
+```
+
 ### Adjust the boost level
 
 ```bash
