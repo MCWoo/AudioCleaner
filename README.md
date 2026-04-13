@@ -91,6 +91,38 @@ Can be combined with `--stems` to get the denoised vocals as a separate file:
 audiocleaner process recording.mp3 --enhance-speaker --denoise --stems
 ```
 
+### Boost only the primary speaker (diarization)
+
+By default AudioCleaner boosts all vocals equally. With `--diarize`, it uses pyannote.audio to identify who speaks when, then boosts only the primary speaker (the person who speaks most) while leaving other voices at natural volume.
+
+```bash
+# Install the extra dependency first (one time)
+pip install -e ".[diarize]"
+# or: pip install pyannote.audio
+
+# Accept the model license at: https://huggingface.co/pyannote/speaker-diarization-3.1
+# Create a token at: https://huggingface.co/settings/tokens
+
+audiocleaner process recording.mp3 --enhance-speaker --diarize --hf-token YOUR_TOKEN
+# or set the env var: HF_TOKEN=YOUR_TOKEN audiocleaner process ...
+# or run once: huggingface-cli login
+```
+
+Output shows detected speakers and who is being boosted:
+
+```
+Speaker diarization — 3 speakers:
+  SPEAKER_00: 87:32 << boosting
+  SPEAKER_01:  4:12
+  SPEAKER_02:  1:08
+```
+
+Override auto-detection to boost a specific speaker:
+
+```bash
+audiocleaner process recording.mp3 --enhance-speaker --diarize --speaker SPEAKER_01
+```
+
 ### Adjust the boost level
 
 ```bash

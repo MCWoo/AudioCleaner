@@ -81,7 +81,7 @@ class PipelineService:
             if save_stems:
                 console.print(f"  [bold]Stems:[/bold]    {output_path.parent / input_path.stem}/<stem>.wav")
             if denoise:
-                console.print(f"  [bold]Denoise:[/bold]  vocals stem (noisereduce)")
+                console.print("  [bold]Denoise:[/bold]  vocals stem (noisereduce)")
             if diarize:
                 sel = speaker_id or "auto-detect"
                 console.print(f"  [bold]Diarize:[/bold]  speaker boost = {sel}")

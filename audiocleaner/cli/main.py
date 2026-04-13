@@ -37,7 +37,20 @@ def process(
         False, "--stems", help="Save each stem (vocals/drums/bass/other) as separate WAV files"
     ),
     denoise: bool = typer.Option(
-        False, "--denoise", help="Reduce noise and reverb on vocals stem via DeepFilterNet (pip install deepfilternet)"
+        False, "--denoise", help="Reduce noise and reverb on vocals stem (requires: pip install noisereduce)"
+    ),
+    diarize: bool = typer.Option(
+        False, "--diarize",
+        help="Boost only the primary speaker via pyannote.audio diarization "
+             "(requires: pip install 'audiocleaner[diarize]' and a HuggingFace token)",
+    ),
+    speaker: Optional[str] = typer.Option(
+        None, "--speaker",
+        help="Speaker ID to boost, e.g. SPEAKER_01 (default: auto-detect by talk time)",
+    ),
+    hf_token: Optional[str] = typer.Option(
+        None, "--hf-token", envvar="HF_TOKEN",
+        help="HuggingFace access token for pyannote.audio (or set HF_TOKEN env var)",
     ),
     quiet: bool = typer.Option(False, "--quiet", "-q", help="Suppress progress output"),
     json_output: bool = typer.Option(False, "--json", help="Output result as JSON"),
@@ -79,6 +92,9 @@ def process(
         preview=not no_preview,
         save_stems=save_stems,
         denoise=denoise,
+        diarize=diarize,
+        hf_token=hf_token,
+        speaker_id=speaker,
     )
 
 
