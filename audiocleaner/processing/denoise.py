@@ -39,7 +39,10 @@ class Denoiser:
         """
         import noisereduce as nr
 
-        # noisereduce works per-channel; process left and right independently
-        left = nr.reduce_noise(y=audio[0], sr=sr, stationary=False, prop_decrease=0.75)
-        right = nr.reduce_noise(y=audio[1], sr=sr, stationary=False, prop_decrease=0.75)
-        return np.stack([left, right]).astype(np.float32)
+        # stationary=True suits recordings with consistent background noise (HVAC,
+        # room tone) and avoids a divide-by-zero in the non-stationary path that
+        # produces NaN values in silent frequency bins.
+        left = nr.reduce_noise(y=audio[0], sr=sr, stationary=True, prop_decrease=0.75)
+        right = nr.reduce_noise(y=audio[1], sr=sr, stationary=True, prop_decrease=0.75)
+        result = np.stack([left, right]).astype(np.float32)
+        return np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
