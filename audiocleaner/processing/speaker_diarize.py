@@ -145,7 +145,7 @@ class SpeakerDiarizer:
 
         try:
             self._pipeline = Pipeline.from_pretrained(
-                self.MODEL_ID, use_auth_token=self._hf_token
+                self.MODEL_ID, token=self._hf_token
             )
         except Exception as e:
             raise RuntimeError(
