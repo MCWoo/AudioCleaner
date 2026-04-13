@@ -72,7 +72,19 @@ class JobDB:
 
     def get(self, job_id: str) -> Job | None:
         with self._connect() as conn:
+            # Exact match first, then prefix match (so short IDs from `status` work)
             row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                rows = conn.execute(
+                    "SELECT * FROM jobs WHERE id LIKE ?", (f"{job_id}%",)
+                ).fetchall()
+                if len(rows) == 1:
+                    row = rows[0]
+                elif len(rows) > 1:
+                    raise ValueError(
+                        f"Ambiguous job ID prefix '{job_id}' matches {len(rows)} jobs. "
+                        "Use more characters."
+                    )
         if row is None:
             return None
         return Job(**dict(row))
