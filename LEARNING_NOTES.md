@@ -156,6 +156,31 @@ In everyday Python code outside of memory-sensitive loops, `del` is rarely neede
 
 ---
 
+## pyannote.audio — Speaker Diarization
+
+**What it is:** A Python library for speaker diarization — answering "who spoke when?" in an audio recording. Uses neural networks trained on voice characteristics to segment audio into speaker turns.
+
+**Speaker diarization vs source separation:** Demucs separates audio by sound type (vocals vs instruments). pyannote.audio separates audio by speaker identity (person A vs person B). They solve different problems and complement each other.
+
+**Model used:** `pyannote/speaker-diarization-3.1` — a pipeline combining:
+1. Voice Activity Detection (VAD) — where is there speech vs silence?
+2. Speaker segmentation — where do speaker changes occur?
+3. Speaker embedding — what does each speaker sound like?
+4. Clustering — which segments belong to the same speaker?
+
+**HuggingFace gated models:** pyannote.audio models are hosted on HuggingFace Hub and require accepting a license agreement. You need:
+1. A free HuggingFace account
+2. Accept the model license at the model page
+3. Create an access token at huggingface.co/settings/tokens
+
+**Full-file vs per-chunk diarization:** We diarize the entire recording once (not per-chunk) because pyannote.audio assigns arbitrary speaker IDs per run — chunk-by-chunk would give inconsistent labels (SPEAKER_00 in chunk 1 might be a different person than SPEAKER_00 in chunk 2). Running once gives a global timeline that all chunks index into.
+
+**Memory for full-file decode:** To keep RAM manageable, we decode the full file to 16kHz mono (vs 44100 Hz stereo for Demucs). At 16kHz mono float32, a 2-hour file is ~460 MB — acceptable for the one-time diarization pre-pass.
+
+**Gain envelope approach:** Rather than hard-switching gains at speaker boundaries, we build a float32 mask array per chunk with 5ms linear fades at segment transitions. This prevents audible clicks when the gain changes.
+
+---
+
 ## Audio Processing — Practical Notes
 
 **Clipping:** When audio amplitude exceeds ±1.0 (the digital maximum), samples are "clipped" — the waveform is cut flat at the ceiling. This creates harsh distortion. In our Phase 0 test, the `ReelAudio-35353.mp3` file had a max amplitude of 0.97 — no hard clipping, just a loud recording.
