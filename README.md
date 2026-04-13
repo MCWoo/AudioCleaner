@@ -46,7 +46,7 @@ This will:
 1. Show file info and estimated processing time
 2. Generate a 30-second A/B preview for you to listen to
 3. Ask for confirmation before processing the full file
-4. Save output as `recording_enhanced.mp3`
+4. Save output as `output/recording_enhanced.mp3`
 
 ### Skip the preview
 

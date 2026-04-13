@@ -24,7 +24,7 @@ def process(
         6.0, "--speaker-boost", help="Speaker boost in dB (default: 6)"
     ),
     output: Optional[Path] = typer.Option(
-        None, "--output", "-o", help="Output file path (default: <name>_enhanced.<ext>)"
+        None, "--output", "-o", help="Output file path (default: output/<name>_enhanced.<ext>)"
     ),
     no_preview: bool = typer.Option(
         False, "--no-preview", help="Skip A/B preview and process full file immediately"
@@ -50,7 +50,7 @@ def process(
     from audiocleaner.models.config import ProcessingConfig, ProcessingMode, OutputFormat
 
     if output is None:
-        output = file.with_stem(file.stem + "_enhanced")
+        output = Path("output") / (file.stem + "_enhanced" + file.suffix)
 
     config = ProcessingConfig(
         mode=ProcessingMode.enhance_speaker,
