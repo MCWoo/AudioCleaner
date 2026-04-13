@@ -79,7 +79,8 @@ Apply DeepFilterNet to the vocals stem for additional noise and reverb reduction
 
 ```bash
 # Install the extra dependency first (one time)
-pip install deepfilternet
+pip install -e ".[denoise]"
+# or: pip install deepfilternet
 
 audiocleaner process recording.mp3 --enhance-speaker --denoise
 ```
