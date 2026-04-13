@@ -73,9 +73,22 @@ conn.execute("PRAGMA journal_mode=WAL")
 
 ---
 
-## Typer — CLI Framework
+## Typer vs argparse — CLI Frameworks
 
-`typer` builds CLI applications from Python type annotations. Key patterns:
+Both build CLIs, but with different approaches.
+
+**argparse** is the standard library option — no install needed. You define arguments imperatively:
+
+```python
+import argparse
+parser = argparse.ArgumentParser()
+parser.add_argument("file")
+parser.add_argument("--output", "-o")
+parser.add_argument("--verbose", "-v", action="store_true")
+args = parser.parse_args()
+```
+
+**Typer** uses Python type hints — the function signature *is* the argument definition:
 
 ```python
 @app.command("process")
@@ -86,7 +99,21 @@ def process(
 ) -> None: ...
 ```
 
-Typer integrates with `rich` automatically for error display. Arguments vs Options: `Argument` = positional, `Option` = `--flag`.
+| | argparse | Typer |
+|---|---|---|
+| Ships with Python | Yes | No (`pip install typer`) |
+| Style | Imperative | Declarative (type hints) |
+| Subcommands | Verbose setup | `@app.command()` decorator |
+| Type coercion | Manual | Automatic from type hints |
+| Help text | Manual | Auto from docstrings |
+| Rich output | No | Built-in |
+
+**Why this project uses Typer:** Multiple subcommands (`process`, `info`, `setup`, `status`, `resume`) would require verbose subparser setup in argparse. With Typer each is just a decorated function. Type hints also mean `file: Path` auto-validates the argument as a path, `speaker_boost: float` rejects non-numeric input, etc.
+
+**Note on `-h`:** Typer doesn't enable `-h` by default — only `--help`. Enable it with:
+```python
+app = typer.Typer(context_settings={"help_option_names": ["-h", "--help"]})
+```
 
 ---
 
