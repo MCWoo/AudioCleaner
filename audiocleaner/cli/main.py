@@ -24,6 +24,9 @@ def process(
     speaker_boost: float = typer.Option(
         6.0, "--speaker-boost", help="Speaker boost in dB (default: 6)"
     ),
+    background_reduction: float = typer.Option(
+        6.0, "--background-reduction", help="Background stem reduction in dB (default: 6)"
+    ),
     output: Optional[Path] = typer.Option(
         None, "--output", "-o", help="Output file path (default: output/<name>_enhanced.<ext>)"
     ),
@@ -62,6 +65,7 @@ def process(
     config = ProcessingConfig(
         mode=ProcessingMode.enhance_speaker,
         speaker_boost_db=speaker_boost,
+        background_reduction_db=background_reduction,
         output_format=OutputFormat(output.suffix.lstrip(".") or "mp3"),
     )
 
