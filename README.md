@@ -95,17 +95,29 @@ audiocleaner process recording.mp3 --enhance-speaker --denoise --stems
 
 By default AudioCleaner boosts all vocals equally. With `--diarize`, it uses pyannote.audio to identify who speaks when, then boosts only the primary speaker (the person who speaks most) while leaving other voices at natural volume.
 
+**One-time setup:**
+
+1. Create a free account at [huggingface.co](https://huggingface.co)
+2. Accept the model license at [huggingface.co/pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1) (click "Agree and access repository")
+3. Create an access token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) → "New token" → Read access is sufficient
+4. Install the dependency:
+   ```bash
+   pip install -e ".[diarize]"
+   ```
+
+**Usage:**
+
 ```bash
-# Install the extra dependency first (one time)
-pip install -e ".[diarize]"
-# or: pip install pyannote.audio
+# Pass token directly
+audiocleaner process recording.mp3 --enhance-speaker --diarize --hf-token hf_xxxxxxxxxxxx
 
-# Accept the model license at: https://huggingface.co/pyannote/speaker-diarization-3.1
-# Create a token at: https://huggingface.co/settings/tokens
+# Or set it as an environment variable (avoids typing it every time)
+set HF_TOKEN=hf_xxxxxxxxxxxx
+audiocleaner process recording.mp3 --enhance-speaker --diarize
 
-audiocleaner process recording.mp3 --enhance-speaker --diarize --hf-token YOUR_TOKEN
-# or set the env var: HF_TOKEN=YOUR_TOKEN audiocleaner process ...
-# or run once: huggingface-cli login
+# Or log in once via the HuggingFace CLI (token saved to ~/.cache/huggingface/token)
+huggingface-cli login
+audiocleaner process recording.mp3 --enhance-speaker --diarize
 ```
 
 Output shows detected speakers and who is being boosted:
