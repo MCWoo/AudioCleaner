@@ -117,6 +117,45 @@ app = typer.Typer(context_settings={"help_option_names": ["-h", "--help"]})
 
 ---
 
+## Python Memory Management — Garbage Collection and `del`
+
+**How Python frees memory (two mechanisms):**
+
+1. **Reference counting (primary):** Every object tracks how many references point to it. When the count hits zero, memory is freed immediately. This handles most cases.
+
+2. **Cyclic garbage collector (secondary):** Reference counting can't handle cycles — two objects referencing each other will never reach zero. Python's `gc` module runs periodically to detect and break these cycles. `gc.collect()` triggers it manually.
+
+**Why `del` is sometimes necessary:**
+
+Variables in a loop body don't go out of scope between iterations — they stay alive until the function returns. If you process large objects in a loop without `del`, they accumulate across all iterations rather than being freed each time:
+
+```python
+for i in range(1000):
+    big_array = load_data(i)   # without del: all 1000 arrays stay in memory
+    process(big_array)
+    del big_array              # with del: freed at end of each iteration
+```
+
+**The torch/numpy memory sharing problem (from this project):**
+
+When you call `.numpy()` on a PyTorch tensor, they share the same memory buffer — numpy holds a reference to the tensor's data, so the tensor's refcount never reaches zero. Fix: call `.copy()` to detach, then `del` the tensor:
+
+```python
+stems_np = stems.cpu().numpy().copy()  # .copy() breaks the shared buffer
+del tensor, stems                       # refcount now 0 → freed immediately
+gc.collect()                            # clean up any cycles
+```
+
+**Common practical uses of `del`:**
+
+- `del big_object` in a loop to free memory each iteration
+- `del d["key"]` to remove a dict entry (idiomatic, more common than `.pop()` when you don't need the value)
+- `del temp` after an intermediate computation to free RAM before the next expensive step
+
+In everyday Python code outside of memory-sensitive loops, `del` is rarely needed — regular variables are freed automatically when their function returns.
+
+---
+
 ## Audio Processing — Practical Notes
 
 **Clipping:** When audio amplitude exceeds ±1.0 (the digital maximum), samples are "clipped" — the waveform is cut flat at the ceiling. This creates harsh distortion. In our Phase 0 test, the `ReelAudio-35353.mp3` file had a max amplitude of 0.97 — no hard clipping, just a loud recording.
