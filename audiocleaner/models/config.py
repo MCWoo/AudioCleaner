@@ -23,6 +23,10 @@ class ProcessingConfig(BaseModel):
     output_bitrate: int = 192
     chunk_duration_s: float = 30.0
     chunk_overlap_s: float = 5.0
+    # Diarization settings (all optional — defaults keep existing behavior)
+    diarize: bool = False
+    hf_token: str | None = None
+    speaker_id: str | None = None  # None = auto-detect primary by talk time
 
 
 class ProgressUpdate(BaseModel):
