@@ -98,7 +98,10 @@ By default AudioCleaner boosts all vocals equally. With `--diarize`, it uses pya
 **One-time setup:**
 
 1. Create a free account at [huggingface.co](https://huggingface.co)
-2. Accept the model license at [huggingface.co/pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1) (click "Agree and access repository")
+2. Accept **all three** model licenses (each requires a separate click):
+   - [huggingface.co/pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
+   - [huggingface.co/pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)
+   - [huggingface.co/pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)
 3. Create an access token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) → "New token" → Read access is sufficient
 4. Install the dependency:
    ```bash
@@ -112,7 +115,10 @@ By default AudioCleaner boosts all vocals equally. With `--diarize`, it uses pya
 audiocleaner process recording.mp3 --enhance-speaker --diarize --hf-token hf_xxxxxxxxxxxx
 
 # Or set it as an environment variable (avoids typing it every time)
-set HF_TOKEN=hf_xxxxxxxxxxxx
+# PowerShell:
+$env:HF_TOKEN = "hf_xxxxxxxxxxxx"
+# cmd:
+# set HF_TOKEN=hf_xxxxxxxxxxxx
 audiocleaner process recording.mp3 --enhance-speaker --diarize
 
 # Or log in once via the HuggingFace CLI (token saved to ~/.cache/huggingface/token)

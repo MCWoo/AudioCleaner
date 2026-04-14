@@ -11,12 +11,13 @@ venv/
 # Runtime data
 data/
 validation_output/
+output/
 *.wav
 *.mp3
 *.flac
-# Allow small sample files in resources/ but not large full recordings
-!resources/*.mp3
-resources/Salt and Light Bible Study _ 03_17_26 \[lWDIm3Zrmus\].mp3
+
+# All recordings excluded from version control
+resources/
 
 # Model cache
 models_cache/

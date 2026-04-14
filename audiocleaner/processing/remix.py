@@ -77,6 +77,14 @@ def remix_diarized(
     vocal_peak_gain = db_to_linear(speaker_boost_db)
     bg_gain = db_to_linear(-background_reduction_db)
 
+    # Trim or pad mask to match actual stem length (Demucs overlap-add can
+    # return a slightly different sample count than the time-based estimate)
+    n_samples = next(iter(stems.values())).shape[-1]
+    if speaker_mask.shape[0] > n_samples:
+        speaker_mask = speaker_mask[:n_samples]
+    elif speaker_mask.shape[0] < n_samples:
+        speaker_mask = np.pad(speaker_mask, (0, n_samples - speaker_mask.shape[0]))
+
     # Broadcast mask to stereo: (1, samples) for vocals multiplication
     mask_2d = speaker_mask[np.newaxis, :]  # (1, samples)
 

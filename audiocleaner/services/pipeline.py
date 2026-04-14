@@ -17,9 +17,9 @@ from pathlib import Path
 from rich.console import Console
 from rich.progress import (
     BarColumn,
+    MofNCompleteColumn,
     Progress,
     SpinnerColumn,
-    TaskProgressColumn,
     TextColumn,
     TimeElapsedColumn,
     TimeRemainingColumn,
@@ -79,7 +79,7 @@ class PipelineService:
             console.print(f"  [bold]Mode:[/bold]     Enhance primary speaker (+{config.speaker_boost_db:.0f} dB)")
             console.print(f"  [bold]Output:[/bold]   {output_path.name}")
             if save_stems:
-                console.print(f"  [bold]Stems:[/bold]    output/{input_path.stem}/<stem>.wav")
+                console.print(f"  [bold]Stems:[/bold]    output/{output_path.stem}/<stem>.wav")
             if denoise:
                 console.print("  [bold]Denoise:[/bold]  vocals stem (noisereduce)")
             if diarize:
@@ -164,7 +164,7 @@ class PipelineService:
         duration = meta["duration_s"]
         preview_start_s = max(0.0, duration * 0.3)
         preview_duration_s = min(30.0, duration - preview_start_s)
-        preview_out = Path("output") / input_path.stem / f"preview{output_path.suffix}"
+        preview_out = Path("output") / output_path.stem / f"preview{output_path.suffix}"
 
         try:
             # Load only the preview slice — no need to read the full file
@@ -243,29 +243,65 @@ class PipelineService:
                 t += STREAM_CHUNK_S
             n_chunks = len(chunk_starts)
 
+            def _ts() -> str:
+                """Return local time + elapsed, e.g. [2:34:15 PM | +0:18]"""
+                now = datetime.now()
+                clock = now.strftime("%I:%M:%S %p").lstrip("0")
+                elapsed = int(time.time() - start_time)
+                m, s = divmod(elapsed, 60)
+                h, m = divmod(m, 60)
+                delta = f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+                return f"[dim][{clock} | +{delta}][/dim]"
+
             # Pre-load models once before the progress bar starts
             if not self.quiet:
-                console.print("  Loading AI model...")
+                console.print(f"  {_ts()} Loading AI model...")
             isolator = VoiceIsolator()
             isolator.preload()
             output_sr = isolator.samplerate  # always 44100 for htdemucs
+            if not self.quiet:
+                console.print(f"  {_ts()} AI model ready")
 
             denoiser: Denoiser | None = None
             if denoise:
                 if not self.quiet:
-                    console.print("  Loading noisereduce...")
+                    console.print(f"  {_ts()} Loading noisereduce...")
                 denoiser = Denoiser()
                 denoiser.preload()
+                if not self.quiet:
+                    console.print(f"  {_ts()} noisereduce ready")
 
             # Run full-file diarization before the chunk loop so speaker IDs
             # are consistent across all chunks.
             timeline: SpeakerTimeline | None = None
             if diarize:
-                if not self.quiet:
-                    console.print("  Running speaker diarization (this may take a few minutes)...")
-                diarizer = SpeakerDiarizer(hf_token=hf_token)
-                diarizer.preload()
-                timeline = diarizer.diarize(input_path)
+                # Cache key: hash of path + size + mtime — fast, auto-invalidates if file changes
+                import hashlib
+                stat = input_path.stat()
+                cache_key = hashlib.sha1(
+                    f"{input_path.resolve()}|{stat.st_size}|{stat.st_mtime}".encode()
+                ).hexdigest()[:16]
+                diarization_cache_dir = Path.home() / ".audiocleaner" / "diarization"
+                diarization_cache_dir.mkdir(parents=True, exist_ok=True)
+                diarization_cache = diarization_cache_dir / f"{cache_key}.json"
+
+                if diarization_cache.exists():
+                    if not self.quiet:
+                        console.print(f"  {_ts()} Loading cached speaker diarization...")
+                    timeline = SpeakerTimeline.from_dict(
+                        json.loads(diarization_cache.read_text())
+                    )
+                    if not self.quiet:
+                        console.print(f"  {_ts()} Diarization loaded from cache")
+                else:
+                    if not self.quiet:
+                        console.print(f"  {_ts()} Running speaker diarization (this may take a few minutes)...")
+                    diarizer = SpeakerDiarizer(hf_token=hf_token)
+                    diarizer.preload()
+                    timeline = diarizer.diarize(input_path)
+                    diarization_cache.write_text(json.dumps(timeline.to_dict()))
+                    if not self.quiet:
+                        console.print(f"  {_ts()} Diarization complete")
 
                 if not self.quiet:
                     n_speakers = len(timeline.speaker_durations)
@@ -307,14 +343,14 @@ class PipelineService:
                 SpinnerColumn(),
                 TextColumn("[progress.description]{task.description}"),
                 BarColumn(),
-                TaskProgressColumn(),
+                MofNCompleteColumn(),
                 TimeElapsedColumn(),
                 TimeRemainingColumn(),
                 console=console,
                 disable=self.quiet,
             ) as progress:
                 overall = progress.add_task(
-                    f"[bold]Enhancing audio ({n_chunks} chunk{'s' if n_chunks > 1 else ''})...",
+                    "[bold]Enhancing audio...[/bold]",
                     total=n_chunks + 1,  # +1 for final concat
                 )
 
@@ -339,11 +375,6 @@ class PipelineService:
                     job.progress = int((i / n_chunks) * 90)
                     self.db.update(job)
 
-                    chunk_task = progress.add_task(
-                        f"  Chunk {i + 1}/{n_chunks} "
-                        f"({core_start_s / 60:.1f}–{core_end_s / 60:.1f} min)...",
-                        total=1,
-                    )
 
                     # Load only this slice from disk
                     audio, orig_sr = AudioIO.load_chunk(
@@ -402,31 +433,29 @@ class PipelineService:
                     del audio, stems, stems_core, mixed
                     gc.collect()
 
-                    progress.update(chunk_task, completed=1)
                     progress.advance(overall)
+
 
                 # Concatenate all chunks into final output
                 job.current_stage = "concatenating"
                 job.progress = 95
                 self.db.update(job)
 
-                concat_task = progress.add_task("  Assembling final output...", total=1)
+                progress.update(overall, description=f"[bold]{_ts()} Assembling final output...[/bold]", advance=1)
                 self._concat_chunks(chunk_paths, output_path, config.output_bitrate)
-                progress.update(concat_task, completed=1)
-                progress.advance(overall)
 
                 if save_stems and stem_names:
-                    stems_task = progress.add_task(
-                        f"  Saving {len(stem_names)} stems...", total=len(stem_names)
-                    )
-                    for stem_name in stem_names:
+                    for j, stem_name in enumerate(stem_names, 1):
+                        progress.update(
+                            overall,
+                            description=f"[bold]Saving stems ({j}/{len(stem_names)})...[/bold]",
+                        )
                         stem_chunk_paths = [
                             work_dir / f"chunk_{i:04d}_{stem_name}.wav"
                             for i in range(n_chunks)
                         ]
-                        stem_out = Path("output") / input_path.stem / f"{stem_name}.wav"
+                        stem_out = Path("output") / output_path.stem / f"{stem_name}.wav"
                         self._concat_chunks(stem_chunk_paths, stem_out, config.output_bitrate)
-                        progress.advance(stems_task)
 
             # Clean up chunk files on success
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -443,7 +472,7 @@ class PipelineService:
                 console.print(f"  Output: [bold]{output_path}[/bold]")
                 if save_stems and stem_names:
                     for stem_name in stem_names:
-                        stem_out = Path("output") / input_path.stem / f"{stem_name}.wav"
+                        stem_out = Path("output") / output_path.stem / f"{stem_name}.wav"
                         console.print(f"  Stem:   [bold]{stem_out}[/bold]")
                 console.print(f"  Job ID: [dim]{job.id}[/dim]\n")
 

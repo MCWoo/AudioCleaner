@@ -28,7 +28,7 @@ def process(
         6.0, "--background-reduction", help="Background stem reduction in dB (default: 6)"
     ),
     output: Optional[Path] = typer.Option(
-        None, "--output", "-o", help="Output file path (default: output/<name>_enhanced.<ext>)"
+        None, "--output", "-o", help="Output filename (always saved to output/ folder, default: <name>_enhanced.<ext>)"
     ),
     no_preview: bool = typer.Option(
         False, "--no-preview", help="Skip A/B preview and process full file immediately"
@@ -72,10 +72,13 @@ def process(
     from audiocleaner.services.pipeline import PipelineService
     from audiocleaner.models.config import ProcessingConfig, ProcessingMode, OutputFormat
 
+    # All output always lands in output/ — use only the filename from any user-provided path
     if output is None:
         output = Path("output") / (file.stem + "_enhanced" + file.suffix)
-    elif not output.suffix:
-        output = output.with_suffix(".mp3")
+    else:
+        if not output.suffix:
+            output = output.with_suffix(".mp3")
+        output = Path("output") / output.name
 
     config = ProcessingConfig(
         mode=ProcessingMode.enhance_speaker,

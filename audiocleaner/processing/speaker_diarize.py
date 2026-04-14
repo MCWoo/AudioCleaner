@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import os
 import subprocess
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+# Suppress expected warnings from pyannote.audio / torchcodec on this platform.
+# torchcodec is not required — we pass pre-decoded waveforms. Filter by source
+# module because the message starts with a newline, breaking re.match patterns.
+warnings.filterwarnings("ignore", category=UserWarning, module=r"pyannote\.audio\.core\.io")
+# Harmless pooling warning on short audio segments inside pyannote models.
+warnings.filterwarnings("ignore", category=UserWarning, module=r"pyannote\.audio\.models\.blocks\.pooling")
 
 
 @dataclass
@@ -28,6 +36,28 @@ class SpeakerTimeline:
     segments: list[SpeakerSegment]
     primary_speaker: str
     speaker_durations: dict[str, float]  # speaker_id -> total seconds spoken
+
+    def to_dict(self) -> dict:
+        return {
+            "primary_speaker": self.primary_speaker,
+            "speaker_durations": self.speaker_durations,
+            "segments": [
+                {"speaker": s.speaker, "start_s": s.start_s, "end_s": s.end_s}
+                for s in self.segments
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SpeakerTimeline":
+        segments = [
+            SpeakerSegment(speaker=s["speaker"], start_s=s["start_s"], end_s=s["end_s"])
+            for s in data["segments"]
+        ]
+        return cls(
+            segments=segments,
+            primary_speaker=data["primary_speaker"],
+            speaker_durations=data["speaker_durations"],
+        )
 
     def get_speaker_mask(
         self,
@@ -133,13 +163,15 @@ class SpeakerDiarizer:
         if not self._hf_token:
             raise RuntimeError(
                 "Speaker diarization requires a HuggingFace access token.\n\n"
-                "1. Accept the model license:\n"
-                "   https://huggingface.co/pyannote/speaker-diarization-3.1\n\n"
+                "1. Accept ALL model licenses (each requires a separate click):\n"
+                "   https://huggingface.co/pyannote/speaker-diarization-3.1\n"
+                "   https://huggingface.co/pyannote/segmentation-3.0\n"
+                "   https://huggingface.co/pyannote/speaker-diarization-community-1\n\n"
                 "2. Create an access token:\n"
                 "   https://huggingface.co/settings/tokens\n\n"
                 "3. Provide it via one of:\n"
                 "   --hf-token YOUR_TOKEN\n"
-                "   HF_TOKEN=YOUR_TOKEN audiocleaner ...\n"
+                "   $env:HF_TOKEN = 'YOUR_TOKEN'  (PowerShell)\n"
                 "   huggingface-cli login"
             )
 
@@ -151,8 +183,10 @@ class SpeakerDiarizer:
             raise RuntimeError(
                 f"Failed to load pyannote speaker diarization model: {e}\n\n"
                 "Check that your HuggingFace token is valid and you have accepted\n"
-                "the model license at:\n"
-                "https://huggingface.co/pyannote/speaker-diarization-3.1"
+                "ALL model licenses:\n"
+                "  https://huggingface.co/pyannote/speaker-diarization-3.1\n"
+                "  https://huggingface.co/pyannote/segmentation-3.0\n"
+                "  https://huggingface.co/pyannote/speaker-diarization-community-1"
             ) from e
 
     def diarize(
@@ -187,11 +221,13 @@ class SpeakerDiarizer:
         if proc.returncode != 0:
             raise RuntimeError(f"ffmpeg decode failed: {proc.stderr.decode()}")
 
-        raw = np.frombuffer(proc.stdout, dtype=np.float32)
+        raw = np.frombuffer(proc.stdout, dtype=np.float32).copy()
         import torch
         waveform = torch.from_numpy(raw).unsqueeze(0)  # (1, samples)
 
-        annotation = self._pipeline({"waveform": waveform, "sample_rate": 16000})
+        result = self._pipeline({"waveform": waveform, "sample_rate": 16000})
+        # pyannote.audio 3.3+ wraps the Annotation in a DiarizeOutput object
+        annotation = result.speaker_diarization if hasattr(result, "speaker_diarization") else result
 
         # Build segment list
         segments: list[SpeakerSegment] = []
